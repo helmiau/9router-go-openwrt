@@ -13,6 +13,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -420,6 +422,25 @@ func TestSysupgradeKeepsDatabase(t *testing.T) {
 	}
 }
 
+// readPaths collects every absolute path the shipped Lua tree reads with
+// fs.readfile("<path>"), which is the shape overview.htm uses. The test is a
+// ratchet: a template that starts reading a file the ACL does not name fails
+// here, on the day it is written.
+func readPaths(t *testing.T, data map[string][]byte) []string {
+	t.Helper()
+	var paths []string
+	for name, blob := range data {
+		if !strings.HasPrefix(name, "usr/share/luci/") && !strings.HasPrefix(name, "usr/lib/lua/luci/") {
+			continue
+		}
+		for _, m := range regexp.MustCompile(`readfile\("(/[^"]+)"`).FindAllStringSubmatch(string(blob), -1) {
+			paths = append(paths, m[1])
+		}
+	}
+	sort.Strings(paths)
+	return paths
+}
+
 func TestLuciPackageIsArchAllWithLuaTree(t *testing.T) {
 	dist := buildOnce(t)
 	path := filepath.Join(dist, "x86_64", "luci-app-9router-go_1.9.14_all.ipk")
@@ -497,6 +518,18 @@ func TestLuciPackageIsArchAllWithLuaTree(t *testing.T) {
 	}
 	if !strings.Contains(string(acl), `"/usr/bin/9router-go-backup"`) {
 		t.Errorf("acl does not grant exec on /usr/bin/9router-go-backup:\n%s", acl)
+	}
+	// Every absolute path the shipped Lua/htm tree reads must be named in the
+	// ACL, which is the declared contract for the page ("Grant access to the
+	// 9router-go service and its UCI settings"). The overview reads two files
+	// and the ACL granted one: the version badge silently disappeared on a
+	// LuCI whose file access is rpcd-mediated, next to a PID that did render.
+	// Cross-file invariants like this are pinned rather than remembered,
+	// because nothing on the page fails loudly.
+	for _, path := range readPaths(t, data) {
+		if !strings.Contains(string(acl), "\""+path+"\"") {
+			t.Errorf("acl does not grant read on %s, which the shipped Lua reads:\n%s", path, acl)
+		}
 	}
 	// The LuCI form is the only surface an operator who never opens a shell
 	// has, so every option the config ships must have a field in it. The

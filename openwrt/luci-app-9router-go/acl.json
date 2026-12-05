@@ -4,7 +4,8 @@
 		"read": {
 			"uci": [ "9router-go" ],
 			"file": {
-				"/var/run/9router-go.pid": [ "read" ]
+				"/var/run/9router-go.pid": [ "read" ],
+				"/etc/9router-go/runtime-version": [ "read" ]
 			}
 		},
 		"write": {
